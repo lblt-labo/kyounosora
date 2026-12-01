@@ -63,6 +63,9 @@ h1{font-size:1.25rem;margin:0;letter-spacing:.04em}
 .msgbar{margin:10px 0 0;padding:10px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;font-size:.9rem;align-items:center;gap:8px;min-height:44px;cursor:pointer}
 input[type=checkbox]{width:22px;height:22px;vertical-align:middle;margin-right:6px}
 .note{font-size:.78rem;line-height:1.6;color:var(--sub);margin:6px 0 0}
+.rng{display:flex;gap:8px;margin:6px 0}
+.rng label{flex:1;margin:0;font-size:.78rem}
+.rng input{width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff;min-height:44px;margin-top:4px}
 .grid.p{gap:6px}
 .grid.p .c{border-radius:10px}
 .grid.p .c .n{font-size:.75rem}
@@ -114,8 +117,9 @@ label{font-size:.85rem;display:block;margin-top:14px}
     <button class="pri" id="bRec">今日の空を残す</button>
   </div>
   <div class="tabs"><button id="tM" class="on">月間</button><button id="tY">年間</button><button id="tP">空まとめ</button></div>
-  <div class="tabs" id="scopeT" style="display:none"><button id="pM" class="on">月ごと</button><button id="pY">年ごと</button></div>
-  <div class="nav"><button id="bPrev" aria-label="前へ">‹</button><b id="navL"></b><button id="bNext" aria-label="次へ">›</button></div>
+  <div class="tabs" id="scopeT" style="display:none"><button id="pM" class="on">月ごと</button><button id="pY">年ごと</button><button id="pR">範囲指定</button></div>
+  <div class="rng" id="rangeBox" style="display:none"><label>開始日<input type="date" id="rS"></label><label>終了日<input type="date" id="rE"></label></div>
+  <div class="nav" id="navBox"><button id="bPrev" aria-label="前へ">‹</button><b id="navL"></b><button id="bNext" aria-label="次へ">›</button></div>
   <div class="prog" id="prog"></div>
   <div id="grid" class="grid m"></div>
   <div class="act" style="gap:8px"><button class="sec" id="bSave">画像を保存</button><button class="pri" id="bShare">SNSでシェア</button></div>
@@ -147,7 +151,7 @@ label{font-size:.85rem;display:block;margin-top:14px}
     <li>写真の空の色が、カラーコード（例：#7EC0EE）として自動で付きます。</li>
     <li>記録できるのは当日分だけ。記録後の修正はできません。</li>
     <li>記録はカードの「削除」でいつでも消せます（確認あり）。消すとその日は空白に戻ります。</li>
-    <li>「空まとめ」では、記録がある日だけを集めて「●月の空」「20●●年の空」として眺められ、そのまま画像にもできます。</li>
+    <li>「空まとめ」では、記録がある日だけを集めて「●月の空」「20●●年の空」として眺められます。「範囲指定」では、開始日と終了日を選んで好きな期間の空を集められます。どれもそのまま画像にできます。</li>
     <li>設定で、カラーコードとひとことの表示をオン・オフできます。オフにしても記録は消えず、オンに戻すとまた表示されます。</li>
     <li>設定で「ランダムメッセージ・通知」をオンにすると、空を見上げたくなる一言が画面に出ます。通知を許可すると、アプリを開いたままほかの画面を見ているときにもお知らせします。ブラウザやアプリを閉じている間は届きません。</li>
     <li>日付の締め切りは、初期設定で翌朝4:00です（設定で変更可）。</li>
@@ -183,7 +187,7 @@ document.addEventListener('DOMContentLoaded', function () {
   const mem = {};
   let S = { cut: 4, pass: false, code: '', msg: false, showHex: true, showTitle: true };
   let recs = {}, idb = null;
-  let view = 'month', pscope = 'month', vy = 0, vm = 0, curKey = '', pImg = '', pTh = '', pHex = '';
+  let view = 'month', pscope = 'month', rs = '', re = '', vy = 0, vm = 0, curKey = '', pImg = '', pTh = '', pHex = '';
   let locked = false, buf = '', dp = null;
 
   function lsGet(k, d) { try { if (k in mem) return mem[k]; const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
@@ -252,7 +256,15 @@ document.addEventListener('DOMContentLoaded', function () {
     c.onclick = () => tap(k);
     return c;
   }
+  const rangeBad = () => !rs || !re || rs > re;
+  function pickTitle() {
+    if (pscope === 'month') return (vm + 1) + '月の空';
+    if (pscope === 'year') return vy + '年の空';
+    const e = rs.slice(0, 4) === re.slice(0, 4) ? re.slice(5) : re;
+    return rs.replace(/-/g, '/') + '〜' + e.replace(/-/g, '/') + 'の空';
+  }
   function pickList() {
+    if (pscope === 'range') return rangeBad() ? [] : Object.keys(recs).filter((k) => k >= rs && k <= re).sort();
     const pre = pscope === 'month' ? vy + '-' + pad(vm + 1) + '-' : vy + '-';
     return Object.keys(recs).filter((k) => k.indexOf(pre) === 0).sort();
   }
@@ -269,15 +281,17 @@ document.addEventListener('DOMContentLoaded', function () {
       $('tY').className = view === 'year' ? 'on' : '';
       $('tP').className = view === 'pick' ? 'on' : '';
       $('scopeT').style.display = view === 'pick' ? '' : 'none';
-      $('pM').className = pscope === 'month' ? 'on' : ''; $('pY').className = pscope === 'year' ? 'on' : '';
+      $('pM').className = pscope === 'month' ? 'on' : ''; $('pY').className = pscope === 'year' ? 'on' : ''; $('pR').className = pscope === 'range' ? 'on' : '';
+      const isR = view === 'pick' && pscope === 'range';
+      $('rangeBox').style.display = isR ? '' : 'none'; $('navBox').style.display = isR ? 'none' : '';
       $('prog').style.fontSize = view === 'pick' ? '1.1rem' : ''; $('prog').style.fontWeight = view === 'pick' ? '700' : '';
       const g = $('grid'); g.innerHTML = ''; g.style.gridTemplateColumns = '';
       if (view === 'pick') {
         const list = pickList(), n = list.length;
         $('navL').textContent = pscope === 'month' ? vy + '年 ' + (vm + 1) + '月' : vy + '年';
-        $('prog').textContent = (pscope === 'month' ? (vm + 1) + '月の空' : vy + '年の空') + '　' + n + '日分';
+        $('prog').textContent = rangeBad() && pscope === 'range' ? '期間を確認してください' : pickTitle() + '　' + n + '日分';
         g.className = 'grid p'; g.style.gridTemplateColumns = 'repeat(' + pickCols(n) + ',1fr)';
-        if (!n) { const e = document.createElement('p'); e.className = 'note'; e.style.gridColumn = '1/-1'; e.style.textAlign = 'center'; e.textContent = 'まだ記録がありません'; g.appendChild(e); }
+        if (!n) { const e = document.createElement('p'); e.className = 'note'; e.style.gridColumn = '1/-1'; e.style.textAlign = 'center'; e.textContent = pscope === 'range' && rangeBad() ? '終了日が開始日より前になっています。日付を見直してください' : 'まだ記録がありません'; g.appendChild(e); }
         list.forEach((k) => { const q = k.split('-'); g.appendChild(mkCell(k, pscope === 'month' ? (+q[2]) + '日' : (+q[1]) + '/' + (+q[2]), true)); });
       } else if (view === 'month') {
         g.className = 'grid m';
@@ -453,7 +467,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const list = pickList();
         if (!list.length) return cb(null);
         cols = pickCols(list.length); gap = 10; cell = Math.floor((972 - (cols - 1) * gap) / cols); top = 270;
-        title = pscope === 'month' ? (vm + 1) + '月の空' : vy + '年の空';
+        title = pickTitle();
         sub = pscope === 'month' ? vy + '年・' + list.length + '日分' : list.length + '日分';
         list.forEach((k, i) => items.push({ i: i, r: recs[k] }));
       }
@@ -464,7 +478,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
         x.fillStyle = '#eef4fa'; x.fillRect(0, 0, W, H);
         x.textAlign = 'center'; x.fillStyle = '#1f2a36'; x.font = 'bold 40px ' + FONT; x.fillText('わたしだけのきょうのそら', W / 2, 100);
-        x.font = 'bold 84px ' + FONT; x.fillText(title, W / 2, 205);
+        let fs = 84; x.font = 'bold 84px ' + FONT; while (x.measureText(title).width > W - 80 && fs > 40) { fs -= 4; x.font = 'bold ' + fs + 'px ' + FONT; } x.fillText(title, W / 2, 205);
         x.fillStyle = '#5b6b7c'; x.font = '34px ' + FONT; x.fillText(sub, W / 2, 252);
         items.forEach((t) => {
           const cx = left + (t.i % cols) * (cell + gap), cy = top + Math.floor(t.i / cols) * (cell + gap);
@@ -506,16 +520,19 @@ document.addEventListener('DOMContentLoaded', function () {
   $('cShare').onclick = () => drawCard(curKey, (c) => out(c, 'sora-' + curKey + '.png', true));
   $('cSave').onclick = () => drawCard(curKey, (c) => out(c, 'sora-' + curKey + '.png', false));
   $('cDel').onclick = askDel;
-  const pName = () => 'sora-' + (view === 'month' ? vy + '-' + pad(vm + 1) : view === 'pick' ? (pscope === 'month' ? vy + '-' + pad(vm + 1) : vy) + '-pick' : vy) + '.png';
+  const pName = () => 'sora-' + (view === 'month' ? vy + '-' + pad(vm + 1) : view === 'pick' ? (pscope === 'month' ? vy + '-' + pad(vm + 1) : pscope === 'range' ? rs + '_' + re : vy) + '-pick' : vy) + '.png';
   const pickEmpty = () => view === 'pick' && !pickList().length;
-  $('bSave').onclick = () => pickEmpty() ? toast('まだ記録がありません') : drawPoster((c) => out(c, pName(), false));
-  $('bShare').onclick = () => pickEmpty() ? toast('まだ記録がありません') : drawPoster((c) => out(c, pName(), true));
+  $('bSave').onclick = () => pickEmpty() ? toast(pscope === 'range' && rangeBad() ? '期間を確認してください' : 'まだ記録がありません') : drawPoster((c) => out(c, pName(), false));
+  $('bShare').onclick = () => pickEmpty() ? toast(pscope === 'range' && rangeBad() ? '期間を確認してください' : 'まだ記録がありません') : drawPoster((c) => out(c, pName(), true));
 
   /* ---- nav ---- */
   $('tM').onclick = () => { view = 'month'; render(); };
   $('tP').onclick = () => { view = 'pick'; render(); };
   $('pM').onclick = () => { pscope = 'month'; render(); };
   $('pY').onclick = () => { pscope = 'year'; render(); };
+  $('pR').onclick = () => { pscope = 'range'; render(); };
+  $('rS').onchange = () => { rs = $('rS').value; render(); };
+  $('rE').onchange = () => { re = $('rE').value; render(); };
   $('tY').onclick = () => { view = 'year'; render(); };
   function step(n) {
     if (view === 'month' || (view === 'pick' && pscope === 'month')) { const d = new Date(vy, vm + n, 1); vy = d.getFullYear(); vm = d.getMonth(); } else vy += n;
@@ -614,6 +631,7 @@ document.addEventListener('DOMContentLoaded', function () {
   /* ---- boot ---- */
   S = Object.assign(S, lsGet('kyounosora_settings', {}));
   const t0 = new Date(Date.now() - S.cut * 3600000); vy = t0.getFullYear(); vm = t0.getMonth();
+  rs = vy + '-' + pad(vm + 1) + '-01'; re = keyOf(t0); $('rS').value = rs; $('rE').value = re;
   render();
   showMsg();
   lock();
